@@ -3,6 +3,9 @@
 namespace Tests\Feature;
 
 use App\Models\Service;
+use App\Models\WhatsAppMessage;
+use App\Services\BusinessInformationService;
+use App\Services\ConversationService;
 use App\Services\ServiceCatalogService;
 use Exception;
 use Illuminate\Database\Eloquent\Collection;
@@ -40,7 +43,7 @@ class WhatsAppAssistantTest extends TestCase
         ]);
     }
 
-    public function test_it_sends_the_catalog_to_openai_and_the_reply_to_whatsapp(): void
+    public function test_it_replies_using_the_catalog_business_information_and_history(): void
     {
         $this->partialMock(ServiceCatalogService::class, function (MockInterface $mock): void {
             $mock->shouldReceive('getAvailableServices')->once()->andReturn(new Collection([
@@ -51,41 +54,94 @@ class WhatsAppAssistantTest extends TestCase
                 ]),
             ]));
         });
+        $this->mockBusinessInformation();
 
-        $this->sendWebhook('5215500000000', '¿Qué servicios tienen?')->assertOk();
+        $history = [
+            ['role' => 'user', 'content' => 'Busco un sitio'],
+            ['role' => 'assistant', 'content' => 'Te sugiero el Servicio de prueba'],
+        ];
+        $incomingMessage = new WhatsAppMessage;
+
+        $this->mock(ConversationService::class, function (MockInterface $mock) use ($history, $incomingMessage): void {
+            $mock->shouldReceive('registerIncomingMessage')->once()
+                ->with('525500000000', 'wamid.incoming', '¿Y ese cuánto cuesta?')->andReturn($incomingMessage);
+            $mock->shouldReceive('getHistoryBefore')->once()->with($incomingMessage)->andReturn($history);
+            $mock->shouldReceive('registerReply')->once()->with('525500000000', 'Respuesta de prueba');
+        });
+
+        $this->sendWebhook('5215500000000', '¿Y ese cuánto cuesta?')->assertOk();
 
         Http::assertSent(fn (Request $request): bool => $request->url() === 'https://api.openai.com/v1/responses'
             && $request['model'] === 'test-model'
             && ! str_contains($request['instructions'], 'Servicio de prueba')
-            && $request['input'][0]['role'] === 'developer'
-            && str_contains(
-                $request['input'][0]['content'],
-                '{"nombre":"Servicio de prueba","descripcion":"Descripción de prueba","precio":"1234.50","moneda":"MXN"}'
-            )
-            && $request['input'][1] === ['role' => 'user', 'content' => '¿Qué servicios tienen?']);
+            && $request['input'] === [
+                [
+                    'role' => 'developer',
+                    'content' => "Catálogo vigente de servicios (JSON):\n"
+                        .'[{"nombre":"Servicio de prueba","descripcion":"Descripción de prueba","precio":"1234.50","moneda":"MXN"}]',
+                ],
+                [
+                    'role' => 'developer',
+                    'content' => "Información vigente del negocio (JSON):\n"
+                        .'[{"tema":"Horario","informacion":"Lunes a viernes"}]',
+                ],
+                ...$history,
+                ['role' => 'user', 'content' => '¿Y ese cuánto cuesta?'],
+            ]);
 
         $this->assertWhatsAppMessageSent('Respuesta de prueba');
     }
 
+    public function test_it_ignores_messages_that_were_already_received(): void
+    {
+        $this->mock(ConversationService::class, function (MockInterface $mock): void {
+            $mock->shouldReceive('registerIncomingMessage')->once()->andReturnNull();
+            $mock->shouldNotReceive('registerReply');
+        });
+
+        $this->sendWebhook('525500000000', 'Hola')->assertOk();
+
+        Http::assertNothingSent();
+    }
+
+    public function test_it_does_not_remember_the_notice_sent_when_openai_fails(): void
+    {
+        config(['services.openai.api_key' => null]);
+
+        $this->mock(ServiceCatalogService::class)->shouldReceive('getCatalogContext')->andReturn([]);
+        $this->mockBusinessInformation();
+        $this->mock(ConversationService::class, function (MockInterface $mock): void {
+            $mock->shouldReceive('registerIncomingMessage')->once()->andReturn(new WhatsAppMessage);
+            $mock->shouldReceive('getHistoryBefore')->once()->andReturn([]);
+            $mock->shouldNotReceive('registerReply');
+        });
+
+        $this->sendWebhook('525500000000', 'Hola')->assertOk();
+
+        Http::assertSentCount(1);
+        $this->assertWhatsAppMessageSent('Por el momento no puedo responder. Inténtalo nuevamente en unos minutos.');
+    }
+
     public function test_it_replies_without_calling_openai_when_the_database_is_unavailable(): void
     {
-        $this->mock(ServiceCatalogService::class, function (MockInterface $mock): void {
-            $mock->shouldReceive('getCatalogContext')->once()->andThrow(
+        $this->mock(ConversationService::class, function (MockInterface $mock): void {
+            $mock->shouldReceive('registerIncomingMessage')->once()->andThrow(
                 new QueryException('testing', 'select 1', [], new Exception('Connection refused'))
             );
+            $mock->shouldNotReceive('registerReply');
         });
 
         $this->sendWebhook('525500000000', 'Hola')->assertOk();
 
         Http::assertSentCount(1);
         $this->assertWhatsAppMessageSent(
-            'Por el momento no puedo consultar nuestro catálogo de servicios. Inténtalo nuevamente en unos minutos.'
+            'Por el momento no puedo consultar nuestra información. Inténtalo nuevamente en unos minutos.'
         );
     }
 
     public function test_it_ignores_unauthorized_numbers(): void
     {
-        $this->mock(ServiceCatalogService::class)->shouldNotReceive('getCatalogContext');
+        $this->mock(ConversationService::class)->shouldNotReceive('registerIncomingMessage');
 
         $this->sendWebhook('525599999999', 'Hola')->assertOk();
 
@@ -94,11 +150,18 @@ class WhatsAppAssistantTest extends TestCase
 
     public function test_it_rejects_invalid_signatures(): void
     {
-        $this->mock(ServiceCatalogService::class)->shouldNotReceive('getCatalogContext');
+        $this->mock(ConversationService::class)->shouldNotReceive('registerIncomingMessage');
 
         $this->sendWebhook('525500000000', 'Hola', 'sha256=invalid')->assertForbidden();
 
         Http::assertNothingSent();
+    }
+
+    private function mockBusinessInformation(): void
+    {
+        $this->mock(BusinessInformationService::class)
+            ->shouldReceive('getBusinessContext')
+            ->andReturn([['tema' => 'Horario', 'informacion' => 'Lunes a viernes']]);
     }
 
     private function sendWebhook(string $from, string $text, ?string $signature = null): TestResponse
@@ -109,7 +172,7 @@ class WhatsAppAssistantTest extends TestCase
                 'field' => 'messages',
                 'value' => [
                     'metadata' => ['phone_number_id' => '1000'],
-                    'messages' => [['from' => $from, 'type' => 'text', 'text' => ['body' => $text]]],
+                    'messages' => [['id' => 'wamid.incoming', 'from' => $from, 'type' => 'text', 'text' => ['body' => $text]]],
                 ],
             ]]]],
         ], JSON_THROW_ON_ERROR);

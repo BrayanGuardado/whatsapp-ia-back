@@ -2,6 +2,8 @@
 
 namespace App\Http\Controllers;
 
+use App\Services\BusinessInformationService;
+use App\Services\ConversationService;
 use App\Services\OpenAIService;
 use App\Services\ServiceCatalogService;
 use App\Services\WhatsAppService;
@@ -13,6 +15,10 @@ use Illuminate\Support\Facades\Log;
 
 class WhatsAppController extends Controller
 {
+    private const ASSISTANT_UNAVAILABLE = 'Por el momento no puedo responder. Inténtalo nuevamente en unos minutos.';
+
+    private const DATABASE_UNAVAILABLE = 'Por el momento no puedo consultar nuestra información. Inténtalo nuevamente en unos minutos.';
+
     public function verify(Request $request)
     {
         $mode = $request->query('hub_mode');
@@ -40,7 +46,9 @@ class WhatsAppController extends Controller
         Request $request,
         WhatsAppService $whatsappService,
         OpenAIService $openAIService,
-        ServiceCatalogService $serviceCatalogService
+        ServiceCatalogService $serviceCatalogService,
+        BusinessInformationService $businessInformationService,
+        ConversationService $conversationService
     ) {
         // Validar la firma de Meta.
         $secret = config('services.whatsapp.app_secret');
@@ -101,13 +109,16 @@ class WhatsAppController extends Controller
 
                     $from = $message['from'] ?? null;
                     $text = $message['text']['body'] ?? null;
+                    $messageId = $message['id'] ?? null;
 
                     // Validar los datos del mensaje.
                     if (
                         ! is_string($from) ||
                         $from === '' ||
                         ! is_string($text) ||
-                        trim($text) === ''
+                        trim($text) === '' ||
+                        ! is_string($messageId) ||
+                        $messageId === ''
                     ) {
                         continue;
                     }
@@ -140,30 +151,53 @@ class WhatsAppController extends Controller
                         continue;
                     }
 
-                    // Generar una respuesta con el catálogo vigente.
+                    $reply = null;
+                    $notice = self::ASSISTANT_UNAVAILABLE;
+
                     try {
+                        // Registrar el mensaje y descartar reenvíos de Meta.
+                        $incomingMessage = $conversationService->registerIncomingMessage(
+                            $from,
+                            $messageId,
+                            $text
+                        );
+
+                        if ($incomingMessage === null) {
+                            Log::info('Mensaje duplicado ignorado');
+
+                            continue;
+                        }
+
+                        // Generar una respuesta con la información vigente.
                         $reply = $openAIService->generateReply(
                             $text,
-                            $serviceCatalogService->getCatalogContext()
+                            $serviceCatalogService->getCatalogContext(),
+                            $businessInformationService->getBusinessContext(),
+                            $conversationService->getHistoryBefore($incomingMessage)
                         );
                     } catch (QueryException $exception) {
-                        Log::error('Error al consultar el catálogo de servicios', [
+                        Log::error('Error al consultar la base de datos del asistente', [
                             'error_code' => $exception->getCode(),
                         ]);
 
-                        $reply = 'Por el momento no puedo consultar nuestro catálogo de servicios. Inténtalo nuevamente en unos minutos.';
+                        $notice = self::DATABASE_UNAVAILABLE;
                     }
 
                     try {
                         // Enviar la respuesta generada a WhatsApp.
                         $whatsappService->sendMessage(
                             $from,
-                            $reply
+                            $reply ?? $notice
                         );
 
                         Log::info(
                             'Respuesta automática aceptada por Meta'
                         );
+
+                        // Los avisos de error no forman parte de la memoria.
+                        if ($reply !== null) {
+                            $conversationService->registerReply($from, $reply);
+                        }
 
                     } catch (RequestException $exception) {
 
@@ -182,6 +216,12 @@ class WhatsAppController extends Controller
                         Log::error(
                             'Error de conexión con WhatsApp Cloud API'
                         );
+
+                    } catch (QueryException $exception) {
+
+                        Log::error('Error al guardar la respuesta del asistente', [
+                            'error_code' => $exception->getCode(),
+                        ]);
                     }
                 }
             }
