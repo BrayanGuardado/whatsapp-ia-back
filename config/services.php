@@ -44,4 +44,9 @@ return [
         'api_version' => env('WHATSAPP_API_VERSION', 'v27.0'),
     ],
 
+    'openai' => [
+        'api_key' => env('OPENAI_API_KEY'),
+        'model' => env('OPENAI_MODEL', 'gpt-6.1-terra'),
+        'test_recipient' => env('OPENAI_TEST_RECIPIENT'),
+    ],
 ];

@@ -3,6 +3,7 @@
 namespace App\Http\Controllers;
 
 use App\Services\WhatsAppService;
+use App\Services\OpenAIService;
 use Illuminate\Http\Request;
 use Illuminate\Http\Client\RequestException;
 use Illuminate\Http\Client\ConnectionException;
@@ -35,7 +36,8 @@ class WhatsAppController extends Controller
 
     public function receive(
         Request $request,
-        WhatsAppService $whatsappService
+        WhatsAppService $whatsappService,
+        OpenAIService $openAIService
     ) {
         // Validar la firma de Meta.
         $secret = config('services.whatsapp.app_secret');
@@ -97,7 +99,13 @@ class WhatsAppController extends Controller
                     $from = $message['from'] ?? null;
                     $text = $message['text']['body'] ?? null;
 
-                    if (!$from || !is_string($text)) {
+                    // Validar los datos del mensaje.
+                    if (
+                        !is_string($from) ||
+                        $from === '' ||
+                        !is_string($text) ||
+                        trim($text) === ''
+                    ) {
                         continue;
                     }
 
@@ -110,33 +118,56 @@ class WhatsAppController extends Controller
                     if (preg_match('/^521[0-9]{10}$/D', $from)) {
                         $from = '52' . substr($from, 3);
 
-                        Log::info('Formato de número mexicano normalizado');
+                        Log::info(
+                            'Formato de número mexicano normalizado'
+                        );
                     }
 
-                    $reply = '¡Hola! Soy el asistente virtual de Brayan. '
-                        . 'Tu mensaje ha sido recibido correctamente.';
+                    // Restringir el uso de IA al destinatario autorizado.
+                    $testRecipient = (string) config(
+                        'services.openai.test_recipient'
+                    );
+
+                    if (
+                        $testRecipient === '' ||
+                        $from !== $testRecipient
+                    ) {
+                        Log::info('Destinatario no autorizado para IA');
+
+                        continue;
+                    }
+
+                    // Generar una respuesta mediante OpenAI.
+                    $reply = $openAIService->generateReply($text);
 
                     try {
+                        // Enviar la respuesta generada a WhatsApp.
                         $whatsappService->sendMessage(
                             $from,
                             $reply
                         );
 
-                        Log::info('Respuesta automática aceptada por Meta');
+                        Log::info(
+                            'Respuesta automática aceptada por Meta'
+                        );
 
                     } catch (RequestException $exception) {
 
                         Log::error('Error al enviar mensaje de WhatsApp', [
                             'status' => $exception->response->status(),
+
                             'error_code' => $exception->response
                                 ->json('error.code'),
+
                             'error_subcode' => $exception->response
                                 ->json('error.error_subcode'),
                         ]);
 
                     } catch (ConnectionException $exception) {
 
-                        Log::error('Error de conexión con WhatsApp Cloud API');
+                        Log::error(
+                            'Error de conexión con WhatsApp Cloud API'
+                        );
                     }
                 }
             }
