@@ -2,11 +2,13 @@
 
 namespace App\Http\Controllers;
 
-use App\Services\WhatsAppService;
 use App\Services\OpenAIService;
-use Illuminate\Http\Request;
-use Illuminate\Http\Client\RequestException;
+use App\Services\ServiceCatalogService;
+use App\Services\WhatsAppService;
+use Illuminate\Database\QueryException;
 use Illuminate\Http\Client\ConnectionException;
+use Illuminate\Http\Client\RequestException;
+use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Log;
 
 class WhatsAppController extends Controller
@@ -37,7 +39,8 @@ class WhatsAppController extends Controller
     public function receive(
         Request $request,
         WhatsAppService $whatsappService,
-        OpenAIService $openAIService
+        OpenAIService $openAIService,
+        ServiceCatalogService $serviceCatalogService
     ) {
         // Validar la firma de Meta.
         $secret = config('services.whatsapp.app_secret');
@@ -46,7 +49,7 @@ class WhatsAppController extends Controller
 
         $signature = $request->header('X-Hub-Signature-256', '');
 
-        $expectedSignature = 'sha256=' . hash_hmac(
+        $expectedSignature = 'sha256='.hash_hmac(
             'sha256',
             $request->getContent(),
             $secret
@@ -101,9 +104,9 @@ class WhatsAppController extends Controller
 
                     // Validar los datos del mensaje.
                     if (
-                        !is_string($from) ||
+                        ! is_string($from) ||
                         $from === '' ||
-                        !is_string($text) ||
+                        ! is_string($text) ||
                         trim($text) === ''
                     ) {
                         continue;
@@ -116,7 +119,7 @@ class WhatsAppController extends Controller
 
                     // Normalizar números mexicanos durante esta prueba.
                     if (preg_match('/^521[0-9]{10}$/D', $from)) {
-                        $from = '52' . substr($from, 3);
+                        $from = '52'.substr($from, 3);
 
                         Log::info(
                             'Formato de número mexicano normalizado'
@@ -137,8 +140,19 @@ class WhatsAppController extends Controller
                         continue;
                     }
 
-                    // Generar una respuesta mediante OpenAI.
-                    $reply = $openAIService->generateReply($text);
+                    // Generar una respuesta con el catálogo vigente.
+                    try {
+                        $reply = $openAIService->generateReply(
+                            $text,
+                            $serviceCatalogService->getCatalogContext()
+                        );
+                    } catch (QueryException $exception) {
+                        Log::error('Error al consultar el catálogo de servicios', [
+                            'error_code' => $exception->getCode(),
+                        ]);
+
+                        $reply = 'Por el momento no puedo consultar nuestro catálogo de servicios. Inténtalo nuevamente en unos minutos.';
+                    }
 
                     try {
                         // Enviar la respuesta generada a WhatsApp.
