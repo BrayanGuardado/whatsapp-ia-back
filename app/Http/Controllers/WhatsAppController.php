@@ -101,7 +101,17 @@ class WhatsAppController extends Controller
                         continue;
                     }
 
-                    Log::info('Mensaje de texto recibido');
+                    Log::info('Mensaje de texto recibido', [
+                        'prefix' => substr($from, 0, 3),
+                        'length' => strlen($from),
+                    ]);
+
+                    // Normalizar números mexicanos durante esta prueba.
+                    if (preg_match('/^521[0-9]{10}$/D', $from)) {
+                        $from = '52' . substr($from, 3);
+
+                        Log::info('Formato de número mexicano normalizado');
+                    }
 
                     $reply = '¡Hola! Soy el asistente virtual de Brayan. '
                         . 'Tu mensaje ha sido recibido correctamente.';
