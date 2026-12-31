@@ -1,8 +1,12 @@
 <?php
 
 namespace App\Http\Controllers;
-use Illuminate\Support\Facades\Log;
+
+use App\Services\WhatsAppService;
 use Illuminate\Http\Request;
+use Illuminate\Http\Client\RequestException;
+use Illuminate\Http\Client\ConnectionException;
+use Illuminate\Support\Facades\Log;
 
 class WhatsAppController extends Controller
 {
@@ -29,8 +33,11 @@ class WhatsAppController extends Controller
         return response('Forbidden', 403);
     }
 
-    public function receive(Request $request)
-    {
+    public function receive(
+        Request $request,
+        WhatsAppService $whatsappService
+    ) {
+        // Validar la firma de Meta.
         $secret = config('services.whatsapp.app_secret');
 
         abort_unless(is_string($secret) && $secret !== '', 500);
@@ -48,12 +55,82 @@ class WhatsAppController extends Controller
             403
         );
 
-        Log::info('Webhook de WhatsApp recibido', [
-            'object' => $request->input('object'),
-            'messages_count' => count(
-                $request->input('entry.0.changes.0.value.messages', [])
-            ),
-        ]);
+        // Verificar que el evento corresponda a WhatsApp.
+        if ($request->input('object') !== 'whatsapp_business_account') {
+            return response('EVENT_RECEIVED', 200);
+        }
+
+        Log::info('Webhook de WhatsApp recibido');
+
+        // Recorrer los eventos recibidos.
+        foreach ($request->input('entry', []) as $entry) {
+            foreach ($entry['changes'] ?? [] as $change) {
+
+                if (($change['field'] ?? null) !== 'messages') {
+                    continue;
+                }
+
+                $value = $change['value'] ?? [];
+
+                $phoneId = data_get(
+                    $value,
+                    'metadata.phone_number_id'
+                );
+
+                // Aceptar únicamente nuestro número configurado.
+                if (
+                    (string) $phoneId !==
+                    (string) config('services.whatsapp.phone_number_id')
+                ) {
+                    continue;
+                }
+
+                $messages = $value['messages'] ?? [];
+
+                foreach ($messages as $message) {
+
+                    // Procesar únicamente mensajes de texto.
+                    if (($message['type'] ?? null) !== 'text') {
+                        continue;
+                    }
+
+                    $from = $message['from'] ?? null;
+                    $text = $message['text']['body'] ?? null;
+
+                    if (!$from || !is_string($text)) {
+                        continue;
+                    }
+
+                    Log::info('Mensaje de texto recibido');
+
+                    $reply = '¡Hola! Soy el asistente virtual de Brayan. '
+                        . 'Tu mensaje ha sido recibido correctamente.';
+
+                    try {
+                        $whatsappService->sendMessage(
+                            $from,
+                            $reply
+                        );
+
+                        Log::info('Respuesta automática aceptada por Meta');
+
+                    } catch (RequestException $exception) {
+
+                        Log::error('Error al enviar mensaje de WhatsApp', [
+                            'status' => $exception->response->status(),
+                            'error_code' => $exception->response
+                                ->json('error.code'),
+                            'error_subcode' => $exception->response
+                                ->json('error.error_subcode'),
+                        ]);
+
+                    } catch (ConnectionException $exception) {
+
+                        Log::error('Error de conexión con WhatsApp Cloud API');
+                    }
+                }
+            }
+        }
 
         return response('EVENT_RECEIVED', 200);
     }
