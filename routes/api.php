@@ -9,3 +9,8 @@ Route::get('/webhooks/whatsapp', [
     WhatsAppController::class,
     'verify'
 ]);
+
+Route::post('/webhooks/whatsapp', [
+    WhatsAppController::class,
+    'receive'
+]);
