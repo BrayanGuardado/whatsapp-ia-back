@@ -214,22 +214,6 @@ class OpenAIService
                     'additionalProperties' => false,
                 ],
             ],
-
-            [
-                'type' => 'function',
-                'name' => 'create_appointment',
-                'description' => 'Registra una solicitud de cita. Úsala solo cuando el cliente haya dado su nombre, elegido un servicio y confirmado.',
-                'strict' => true,
-                'parameters' => [
-                    'type' => 'object',
-                    'properties' => [
-                        'client_name' => ['type' => 'string', 'description' => 'Nombre que dio el cliente'],
-                        'service_id' => ['type' => 'integer', 'description' => 'ID del servicio en el catálogo'],
-                    ],
-                    'required' => ['client_name', 'service_id'],
-                    'additionalProperties' => false,
-                ],
-            ],
         ];
     }
 }

@@ -81,6 +81,16 @@ class AppointmentChatTest extends TestCase
         );
     }
 
+    public function test_it_sends_each_tool_only_once(): void
+    {
+        Http::fake(['api.openai.com/*' => Http::response($this->textReply('Hola'))]);
+
+        $this->generateReply();
+
+        $tools = Http::recorded()->first()[0]['tools'];
+        $this->assertSame(['create_appointment'], array_column($tools, 'name'));
+    }
+
     private function generateReply(): ?string
     {
         return app(OpenAIService::class)->generateReply('525500000000', 'Sí, confirmo', [], []);
