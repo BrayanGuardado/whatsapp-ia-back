@@ -78,7 +78,7 @@ class WhatsAppAssistantTest extends TestCase
                 [
                     'role' => 'developer',
                     'content' => "Catálogo vigente de servicios (JSON):\n"
-                        .'[{"nombre":"Servicio de prueba","descripcion":"Descripción de prueba","precio":"1234.50","moneda":"MXN"}]',
+                        .'[{"id":null,"nombre":"Servicio de prueba","descripcion":"Descripción de prueba","precio":"1234.50","moneda":"MXN"}]',
                 ],
                 [
                     'role' => 'developer',

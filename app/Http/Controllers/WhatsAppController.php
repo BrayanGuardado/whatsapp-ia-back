@@ -170,6 +170,7 @@ class WhatsAppController extends Controller
 
                         // Generar una respuesta con la información vigente.
                         $reply = $openAIService->generateReply(
+                            $from,
                             $text,
                             $serviceCatalogService->getCatalogContext(),
                             $businessInformationService->getBusinessContext(),

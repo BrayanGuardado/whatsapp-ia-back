@@ -26,7 +26,7 @@ class BusinessInformationSeeder extends Seeder
             'Garantía' => '30 días después de la entrega para corregir errores sin costo. No cubre funciones nuevas ni cambios hechos por terceros.',
             'Dominio y hosting' => 'No están incluidos en los precios del catálogo. Ayudamos a contratarlos a nombre del cliente, y su costo depende del proveedor.',
             'Propiedad del proyecto' => 'Al liquidar el proyecto, el sitio y sus contenidos son del cliente.',
-            'Cómo contratar o hablar con una persona' => 'El cliente puede dejar por este mismo WhatsApp su necesidad y el servicio que le interesa. Una persona del equipo revisa las conversaciones en horario de atención; el asistente no puede confirmar citas ni horarios de respuesta.',
+            'Cómo contratar o hablar con una persona' => 'El cliente puede dejar por este mismo WhatsApp su necesidad y el servicio que le interesa. Una persona del equipo revisa las conversaciones en horario de atención; el asistente puede registrar solicitudes de cita, pero no confirmar fecha, hora ni horarios de respuesta.',
         ];
 
         foreach ($information as $topic => $content) {
